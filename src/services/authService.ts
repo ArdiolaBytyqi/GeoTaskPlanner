@@ -1,109 +1,67 @@
-import { SignupPayload, StoredUserAccount, User } from '../models/User';
-import { getItem, setItem, STORAGE_KEYS } from './storageService';
+import { supabase } from './supabaseClient';
+import { User, SignupPayload } from '../models/User';
 
-function normalize(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-function generateId(): string {
-  return `user_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function hashPassword(password: string, userId: string): string {
-  const input = `${userId}:${password}`;
-  let hash = 2166136261;
-
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  return hash.toString(16);
-}
-
-async function getAccounts(): Promise<StoredUserAccount[]> {
-  return (await getItem<StoredUserAccount[]>(STORAGE_KEYS.USERS)) ?? [];
-}
-
-async function saveAccounts(accounts: StoredUserAccount[]): Promise<void> {
-  await setItem(STORAGE_KEYS.USERS, accounts);
+function toAppUser(supabaseUser: any, profile?: any): User {
+  return {
+    id: supabaseUser.id,
+    email: supabaseUser.email,
+    username: profile?.username ?? supabaseUser.email,
+    displayName: profile?.display_name ?? profile?.username,
+    isEmailVerified: supabaseUser.email_confirmed_at != null,
+    createdAt: supabaseUser.created_at,
+  };
 }
 
 export async function registerAccount(payload: SignupPayload): Promise<User> {
-  const emailKey = normalize(payload.email);
-  const usernameKey = normalize(payload.username);
-
-  if (!emailKey || !usernameKey || !payload.password) {
-    throw new Error('Username, email, and password are required.');
-  }
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailKey)) {
-    throw new Error('Enter a valid email address.');
-  }
-
   if (payload.password !== payload.confirmPassword) {
     throw new Error('Passwords do not match.');
   }
 
-  if (payload.password.length < 6) {
-    throw new Error('Password must be at least 6 characters.');
-  }
+  const { data, error } = await supabase.auth.signUp({
+    email: payload.email.trim().toLowerCase(),
+    password: payload.password,
+    options: {
+      data: { username: payload.username.trim() }
+    }
+  });
 
-  const accounts = await getAccounts();
-  if (accounts.some(account => account.emailKey === emailKey)) {
-    throw new Error('An account with this email already exists.');
-  }
+  if (error) throw new Error(error.message);
+  if (!data.user) throw new Error('Signup failed.');
 
-  if (accounts.some(account => account.usernameKey === usernameKey)) {
-    throw new Error('This username is already taken.');
-  }
-
-  const user: User = {
-    id: generateId(),
-    email: emailKey,
-    username: payload.username.trim(),
-    displayName: payload.username.trim(),
-    isEmailVerified: false,
-    createdAt: new Date().toISOString(),
-  };
-
-  const account: StoredUserAccount = {
-    user,
-    emailKey,
-    usernameKey,
-    passwordHash: hashPassword(payload.password, user.id),
-  };
-
-  await saveAccounts([...accounts, account]);
-  return user;
+  return toAppUser(data.user);
 }
 
-export async function authenticateAccount(
-  identifier: string,
-  password: string,
-): Promise<User> {
-  const identifierKey = normalize(identifier);
-  if (!identifierKey || !password) {
-    throw new Error('Email/username and password are required.');
-  }
+export async function authenticateAccount(identifier: string, password: string): Promise<User> {
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: identifier.trim().toLowerCase(),
+    password,
+  });
 
-  const accounts = await getAccounts();
-  const account = accounts.find(
-    item => item.emailKey === identifierKey || item.usernameKey === identifierKey,
-  );
+  if (error) throw new Error('Invalid email or password.');
+  if (!data.user) throw new Error('Login failed.');
 
-  if (!account || account.passwordHash !== hashPassword(password, account.user.id)) {
-    throw new Error('Invalid email/username or password.');
-  }
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', data.user.id)
+    .single();
 
-  return account.user;
+  return toAppUser(data.user, profile);
 }
 
-export async function accountExists(identifier: string): Promise<boolean> {
-  const identifierKey = normalize(identifier);
-  const accounts = await getAccounts();
+export async function signOut(): Promise<void> {
+  await supabase.auth.signOut();
+}
 
-  return accounts.some(
-    account => account.emailKey === identifierKey || account.usernameKey === identifierKey,
-  );
+export async function getCurrentUser(): Promise<User | null> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .single();
+
+  return toAppUser(user, profile);
 }

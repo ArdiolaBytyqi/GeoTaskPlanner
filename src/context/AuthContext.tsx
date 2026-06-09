@@ -1,9 +1,3 @@
-/**
- * AuthContext
- * Provides global authentication state via React Context + useReducer.
- * Wraps the entire app to expose auth state and actions everywhere.
- */
-
 import React, {
   createContext,
   useContext,
@@ -12,14 +6,12 @@ import React, {
   ReactNode,
 } from 'react';
 import { User, AuthState, SignupPayload } from '../models/User';
-import { getItem, setItem, removeItem, STORAGE_KEYS } from '../services/storageService';
 import {
-  accountExists,
   authenticateAccount,
   registerAccount,
+  getCurrentUser,
+  signOut,
 } from '../services/authService';
-
-// ─── Types ────────────────────────────────────────────────────────────────────
 
 type AuthAction =
   | { type: 'SET_LOADING'; payload: boolean }
@@ -36,8 +28,6 @@ interface AuthContextValue extends AuthState {
   clearError: () => void;
 }
 
-// ─── Reducer ──────────────────────────────────────────────────────────────────
-
 const initialState: AuthState = {
   user: null,
   isLoading: true,
@@ -50,44 +40,34 @@ function authReducer(state: AuthState, action: AuthAction): AuthState {
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
     case 'LOGIN_SUCCESS':
-      return {
-        ...state,
-        user: action.payload,
-        isAuthenticated: true,
-        isLoading: false,
-        error: null,
-      };
+      return { ...state, user: action.payload, isAuthenticated: true, isLoading: false, error: null };
     case 'LOGOUT':
       return { ...initialState, isLoading: false };
     case 'SET_ERROR':
       return { ...state, error: action.payload, isLoading: false };
     case 'UPDATE_USER':
-      return {
-        ...state,
-        user: state.user ? { ...state.user, ...action.payload } : null,
-      };
+      return { ...state, user: state.user ? { ...state.user, ...action.payload } : null };
     default:
       return state;
   }
 }
 
-// ─── Context ──────────────────────────────────────────────────────────────────
-
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-// ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(authReducer, initialState);
 
-  // Rehydrate user session on app start
+  // Check if user is already logged in via Supabase session
   useEffect(() => {
     (async () => {
-      const stored = await getItem<User>(STORAGE_KEYS.USER);
-      if (stored && await accountExists(stored.email)) {
-        dispatch({ type: 'LOGIN_SUCCESS', payload: stored });
-      } else {
-        if (stored) await removeItem(STORAGE_KEYS.USER);
+      try {
+        const user = await getCurrentUser();
+        if (user) {
+          dispatch({ type: 'LOGIN_SUCCESS', payload: user });
+        } else {
+          dispatch({ type: 'SET_LOADING', payload: false });
+        }
+      } catch {
         dispatch({ type: 'SET_LOADING', payload: false });
       }
     })();
@@ -96,9 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string): Promise<boolean> => {
     dispatch({ type: 'SET_LOADING', payload: true });
     try {
-      await new Promise(r => setTimeout(r, 400));
       const user = await authenticateAccount(email, password);
-      await setItem(STORAGE_KEYS.USER, user);
       dispatch({ type: 'LOGIN_SUCCESS', payload: user });
       return true;
     } catch (error) {
@@ -113,9 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signup = async (payload: SignupPayload): Promise<boolean> => {
     dispatch({ type: 'SET_LOADING', payload: true });
     try {
-      await new Promise(r => setTimeout(r, 400));
       const user = await registerAccount(payload);
-      await setItem(STORAGE_KEYS.USER, user);
       dispatch({ type: 'LOGIN_SUCCESS', payload: user });
       return true;
     } catch (error) {
@@ -128,36 +104,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async (): Promise<void> => {
-    await removeItem(STORAGE_KEYS.USER);
+    await signOut();
     dispatch({ type: 'LOGOUT' });
   };
 
   const forgotPassword = async (email: string): Promise<boolean> => {
-    dispatch({ type: 'SET_LOADING', payload: true });
-    await new Promise(r => setTimeout(r, 400));
-
-    const exists = await accountExists(email);
-    if (!exists) {
-      dispatch({ type: 'SET_ERROR', payload: 'No account exists for that email or username.' });
-      return false;
-    }
-
-    dispatch({ type: 'SET_LOADING', payload: false });
-    return true;
+    // Supabase password reset can be added here later
+    dispatch({ type: 'SET_ERROR', payload: 'Password reset not yet implemented.' });
+    return false;
   };
 
   const clearError = () => dispatch({ type: 'SET_ERROR', payload: null });
 
   return (
-    <AuthContext.Provider
-      value={{ ...state, login, signup, logout, forgotPassword, clearError }}
-    >
+    <AuthContext.Provider value={{ ...state, login, signup, logout, forgotPassword, clearError }}>
       {children}
     </AuthContext.Provider>
   );
 }
-
-// ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);

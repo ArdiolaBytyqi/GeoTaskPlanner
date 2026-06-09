@@ -11,30 +11,31 @@ import * as Notifications from 'expo-notifications';
 import { AuthProvider } from './src/context/AuthContext';
 import AppNavigator from './src/navigation/AppNavigator';
 import { requestNotificationPermissions } from './src/services/notificationService';
+import { supabase } from './src/services/supabaseClient';
 
 export default function App() {
   const notificationListener = useRef<Notifications.Subscription | null>(null);
   const responseListener = useRef<Notifications.Subscription | null>(null);
 
-  useEffect(() => {
+ useEffect(() => {
+  
+
     // Request notification permissions on startup
     requestNotificationPermissions();
 
-    // Listen for notifications received while app is in foreground
     notificationListener.current = Notifications.addNotificationReceivedListener(notification => {
       console.log('[Notification received]', notification.request.content.title);
     });
 
-    // Listen for user tapping a notification
     responseListener.current = Notifications.addNotificationResponseReceivedListener(response => {
       console.log('[Notification tapped]', response.notification.request.content.title);
-      // TODO: Navigate to the relevant task or event screen based on notification data
     });
 
     return () => {
       notificationListener.current?.remove();
       responseListener.current?.remove();
     };
+    
   }, []);
 
   return (
